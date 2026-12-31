@@ -61,6 +61,8 @@ void wmx_engine_init(wmx_engine_t *eng, uint32_t sample_rate)
     eng->gate_off_at = WMX_NONE_U32;
     eng->chop_white = 255u;
     eng->chop_black = 255u;
+    eng->arp_rate = 1u;
+    eng->arp_dir  = 1;
 
     wmx_spsc_init(&eng->cmd_q);
     eng->bank.magic = WMX_MAGIC;
@@ -109,6 +111,11 @@ static void apply_track_op(wmx_engine_t *eng, uint8_t op, uint8_t arg, uint32_t 
     case WMX_OP_GEN_FULL_PARAMS: wmx_gen_full(&eng->live, &rng); break;
     case WMX_OP_GEN_FULL_RAND:   wmx_gen_randomize_params(&eng->live, &rng); wmx_gen_full(&eng->live, &rng); break;
     case WMX_OP_GEN_RHYTHM:      wmx_gen_rhythm(&eng->live, &rng); break;
+    case WMX_OP_GEN_INSPIRE: {
+        const wmx_track_t *src = eng->has_user_seed ? &eng->user_seed : &eng->live;
+        wmx_gen_inspire(&eng->live, src, &rng);
+        break;
+    }
     case WMX_OP_GEN_MELODY:      wmx_gen_melody(&eng->live, &rng); break;
     case WMX_OP_ALT_MELODY:      wmx_alter_melody(&eng->live, arg, &rng); break;
     case WMX_OP_ALT_RHYTHM:      wmx_alter_rhythm(&eng->live, arg, &rng); break;
@@ -205,6 +212,81 @@ static void queue_or_apply(wmx_engine_t *eng, uint8_t op, uint8_t arg, uint32_t 
     }
 }
 
+
+static void record_user_pad(wmx_engine_t *eng, uint8_t step_idx, uint8_t mask, uint8_t vel, int8_t deg, uint8_t mf)
+{
+    uint8_t len = wmx_track_length_steps(&eng->live);
+    step_idx %= len;
+    if (eng->live.reserved != WMX_ORIGIN_USER) {
+        wmx_engine_push_undo(eng);
+        if (eng->rec_replace) {
+            for (uint8_t s = 0u; s < WMX_STEPS; ++s) eng->live.steps[s].r_flags = 0u;
+        }
+    }
+    wmx_step_t *st = &eng->live.steps[step_idx];
+    if (eng->rec_replace) st->r_flags = mask;
+    else                  st->r_flags |= mask;
+    st->gate    = vel;
+    st->degree  = deg;
+    st->m_flags |= mf;
+    eng->live.reserved = WMX_ORIGIN_USER;
+    eng->user_seed     = eng->live;
+    eng->has_user_seed = true;
+    eng->dirty_gen++;
+}
+
+static void handle_live_key(wmx_engine_t *eng, uint8_t key_id, bool pressed)
+{
+    if (!eng || key_id >= 27u || !pressed) return;
+    /* Map 27 keys cleanly to all 6 drum/percussion pieces + accents & rolls/flams! */
+    uint8_t piece = (uint8_t)(1u << (key_id % 6u));
+    bool acc  = (key_id >= 12u);
+    bool roll = (key_id >= 18u);
+    uint8_t mask = (uint8_t)(piece | (acc ? WMX_RF_ACCENT : 0u));
+    uint8_t vel  = acc ? 122u : 94u;
+    int8_t  deg  = (int8_t)(key_id % 8u);
+    uint8_t mf   = roll ? WMX_MF_SLIDE : 0u;
+    wmx_step_t tmp = { .r_flags = mask, .gate = vel, .degree = deg, .oct = 0, .m_flags = mf };
+
+    if (eng->play_mode == WMX_PMODE_LIVE) {
+        wmx_perc_trigger_step(&eng->voice, &eng->live, &tmp, eng->step_len);
+        if (eng->rec_arm && eng->playing) {
+            uint8_t ts = eng->step;
+            if (eng->sample_in_step > eng->step_len / 2u) ts = (uint8_t)((ts + 1u) % wmx_track_length_steps(&eng->live));
+            record_user_pad(eng, ts, mask, vel, deg, mf);
+        }
+    } else if (eng->play_mode == WMX_PMODE_STEP) {
+        wmx_perc_trigger_step(&eng->voice, &eng->live, &tmp, eng->step_len);
+        record_user_pad(eng, eng->step_cursor, mask, vel, deg, mf);
+        eng->step_cursor = (uint8_t)((eng->step_cursor + 1u) % wmx_track_length_steps(&eng->live));
+    } else if ((eng->key_mask & ~(1u << key_id)) == 0u) {
+        eng->arp_sample_acc = 0u; eng->arp_idx = 0u; eng->arp_dir = 1;
+    }
+}
+
+static void tick_arpeggiator(wmx_engine_t *eng, uint32_t sub)
+{
+    if (eng->kbd_mode != WMX_KBD_PLAY || eng->play_mode < WMX_PMODE_ARP_UP || eng->key_mask == 0u) return;
+    uint8_t keys[27], ncnt = 0u;
+    for (uint8_t k = 0u; k < 27u; ++k) if (eng->key_mask & (1u << k)) keys[ncnt++] = k;
+    if (ncnt == 0u) return;
+    static const float k_div[4] = { 2.0f, 4.0f, 6.0f, 8.0f };
+    float bpm = (float)wmx_clampi(eng->live.p[AP_BPM], 60, 200);
+    uint32_t period = (uint32_t)((float)eng->sr * 60.0f / (bpm * k_div[eng->arp_rate & 3u]));
+    if (period < 512u) period = 512u;
+    if (eng->arp_sample_acc == 0u) {
+        uint8_t pick = eng->arp_idx % ncnt;
+        eng->arp_idx = (uint8_t)((eng->arp_idx + 1u) % ncnt);
+        uint8_t k = keys[pick];
+        uint8_t mask = (uint8_t)((1u << (k % 6u)) | (pick == 0u ? WMX_RF_ACCENT : 0u));
+        wmx_step_t tmp = { .r_flags = mask, .gate = 112u, .degree = (int8_t)(k % 8u), .oct = 0, .m_flags = 0u };
+        wmx_perc_trigger_step(&eng->voice, &eng->live, &tmp, period);
+        if (eng->rec_arm && eng->playing) record_user_pad(eng, eng->step, mask, 112u, tmp.degree, 0u);
+    }
+    eng->arp_sample_acc += sub;
+    if (eng->arp_sample_acc >= period) eng->arp_sample_acc = 0u;
+}
+
 static void drain_commands(wmx_engine_t *eng)
 {
     wmx_msg_t msg;
@@ -221,6 +303,21 @@ static void drain_commands(wmx_engine_t *eng)
             break;
         case WMX_CMD_GEN_RHYTHM:
             queue_or_apply(eng, WMX_OP_GEN_RHYTHM, 0u, (uint32_t)msg.i32);
+            break;
+        case WMX_CMD_GEN_INSPIRE:
+            queue_or_apply(eng, WMX_OP_GEN_INSPIRE, 0u, (uint32_t)msg.i32);
+            break;
+        case WMX_CMD_LIVE_KEY:
+            handle_live_key(eng, msg.a, msg.b != 0u);
+            break;
+        case WMX_CMD_CLEAR_USER:
+            wmx_engine_push_undo(eng);
+            for (uint8_t s = 0u; s < WMX_STEPS; ++s) eng->live.steps[s].r_flags = 0u;
+            eng->live.reserved = WMX_ORIGIN_USER;
+            eng->user_seed     = eng->live;
+            eng->has_user_seed = true;
+            eng->step_cursor   = 0u;
+            eng->dirty_gen++;
             break;
         case WMX_CMD_GEN_MELODY:
             queue_or_apply(eng, WMX_OP_GEN_MELODY, 0u, (uint32_t)msg.i32);
@@ -274,6 +371,8 @@ void wmx_engine_process(wmx_engine_t *eng, float *out_lr, uint32_t frames)
     while (done < frames) {
         uint32_t sub = frames - done;
         if (sub > WMX_MAX_BLOCK) sub = WMX_MAX_BLOCK;
+
+        tick_arpeggiator(eng, sub);
 
         if (eng->playing) {
             if (!eng->fired && eng->sample_in_step == 0u) {
@@ -389,4 +488,18 @@ size_t wmx_engine_pop_midi_tx(wmx_engine_t *eng, uint8_t *dst, size_t max_len)
         eng->midi_tx_r = (uint8_t)((eng->midi_tx_r + 1u) & 31u);
     }
     return n;
+}
+
+bool wmx_engine_post_live_key(wmx_engine_t *eng, uint8_t key_id, bool pressed)
+{
+    if (!eng) return false;
+    wmx_msg_t m = { .type = WMX_CMD_LIVE_KEY, .a = key_id, .b = pressed ? 1u : 0u };
+    return wmx_spsc_push(&eng->cmd_q, &m);
+}
+
+bool wmx_engine_post_clear_user(wmx_engine_t *eng)
+{
+    if (!eng) return false;
+    wmx_msg_t m = { .type = WMX_CMD_CLEAR_USER };
+    return wmx_spsc_push(&eng->cmd_q, &m);
 }

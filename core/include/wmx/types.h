@@ -113,4 +113,23 @@ typedef struct {
 
 extern const wmx_param_info_t wmx_param_info[AP_COUNT];
 
+
+/* Track Origin & Safe Live/Step/Arp Keyboard Recording Modes (v2) */
+#define WMX_ORIGIN_GEN      0u
+#define WMX_ORIGIN_USER     1u
+#define WMX_ORIGIN_INSPIRED 2u
+#define WMX_KBD_CHOP        0u
+#define WMX_KBD_PLAY        1u
+#define WMX_MF_RAW_MIDI     0x80u
+
+typedef enum {
+    WMX_PMODE_LIVE = 0,
+    WMX_PMODE_STEP,
+    WMX_PMODE_ARP_UP,
+    WMX_PMODE_ARP_DN,
+    WMX_PMODE_ARP_UD,
+    WMX_PMODE_ARP_RND,
+    WMX_PMODE_COUNT
+} wmx_play_mode_t;
+
 #endif

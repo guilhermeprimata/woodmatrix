@@ -79,6 +79,7 @@ void        wmx_track_init_default(wmx_track_t *t, uint32_t *rng);
 void wmx_gen_randomize_params(wmx_track_t *t, uint32_t *rng);
 void wmx_gen_full(wmx_track_t *t, uint32_t *rng);
 void wmx_gen_rhythm(wmx_track_t *t, uint32_t *rng);
+void wmx_gen_inspire(wmx_track_t *t, const wmx_track_t *user_src, uint32_t *rng);
 void wmx_gen_melody(wmx_track_t *t, uint32_t *rng);
 void wmx_alter_melody(wmx_track_t *t, uint8_t level_1_4, uint32_t *rng);
 void wmx_alter_rhythm(wmx_track_t *t, uint8_t level_1_4, uint32_t *rng);

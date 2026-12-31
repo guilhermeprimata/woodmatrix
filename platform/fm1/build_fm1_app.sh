@@ -81,7 +81,7 @@ PY
 
 echo "[4/5] Building felucca-bsp update loader (loader.bin -> LZ4 ota.bin)..."
 $CC -c "$BSP/loader/crt0_ldr.S" -o "$OUT/crt0_ldr.o"
-$CC -Os -ffunction-sections -fno-builtin -DLDR_SLOT_SWITCH=1 -Wall -Wno-unused-function \
+$CC -Os -ffunction-sections -fno-builtin -DLDR_SLOT_SWITCH=1 -DLDR_APP_NAME=\"WOODMATRIX\" -DLDR_ACCENT=0xFC60u -Wall -Wno-unused-function \
     -I"$BSP/chip" -I"$BSP/boards/fm1" -I"$BSP/loader" \
     -c "$BSP/loader/loader.c" -o "$OUT/loader.o"
 "$TC/pi32v2/bin/ld" --gc-sections -e _start -T "$BSP/loader/loader.ld" \

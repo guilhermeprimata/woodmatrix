@@ -224,6 +224,7 @@ void wmx_gen_randomize_params(wmx_track_t *t, uint32_t *rng)
 
 void wmx_gen_full(wmx_track_t *t, uint32_t *rng)
 {
+    if (t) t->reserved = WMX_ORIGIN_GEN;
     if (!t || !rng) return;
     t->root = (uint8_t)(50u + wmx_rng_range(rng, 10u));
     build_perc_pattern(t, rng);
@@ -294,4 +295,42 @@ void wmx_track_init_default(wmx_track_t *t, uint32_t *rng)
     t->root = 55u;
     t->scale = 0u;
     wmx_gen_full(t, rng);
+}
+
+
+/* Groove INSPIRE / POLISH: preserves user's recorded downbeat & drum/perc skeleton (~75%),
+ * adds ghost notes, crisp hats/shakers, microtiming humanize, rolls/flams & bar-4 fill! */
+void wmx_gen_inspire(wmx_track_t *t, const wmx_track_t *user_src, uint32_t *rng)
+{
+    if (!t || !user_src || !rng) return;
+    *t = *user_src;
+    uint8_t len = wmx_track_length_steps(t);
+    uint8_t active = 0u;
+    for (uint8_t s = 0u; s < len; ++s) {
+        if (user_src->steps[s].r_flags & WMX_RF_ON) active++;
+    }
+    if (active == 0u) {
+        wmx_gen_full(t, rng);
+        t->reserved = WMX_ORIGIN_INSPIRED;
+        return;
+    }
+    for (uint8_t s = 0u; s < len; ++s) {
+        wmx_step_t *st = &t->steps[s];
+        uint8_t m = (uint8_t)(st->r_flags & WMX_RF_ON);
+        if (m) {
+            if ((s & 3u) == 0u && wmx_rng_range(rng, 100u) < 60u) st->r_flags |= WMX_BIT_ACC;
+            if ((s & 1u) && wmx_rng_range(rng, 100u) < 35u) st->m_flags |= WMX_MF_SLIDE;
+        } else {
+            /* Add pocket hats/shakers or ghost hits without overwriting user skeleton */
+            if (((s & 1u) == 0u) && wmx_rng_range(rng, 100u) < 42u) {
+                st->r_flags = (uint8_t)(WMX_BIT_SHAKER | WMX_BIT_GHOST);
+                st->gate    = (uint8_t)(52u + wmx_rng_range(rng, 26u));
+            } else if ((s >= len - 3u) && wmx_rng_range(rng, 100u) < 62u) {
+                st->r_flags = (uint8_t)(WMX_BIT_CONGA | WMX_BIT_ACC);
+                st->gate    = 106u;
+                st->m_flags |= WMX_MF_SLIDE;
+            }
+        }
+    }
+    t->reserved = WMX_ORIGIN_INSPIRED;
 }

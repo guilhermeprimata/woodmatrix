@@ -90,6 +90,7 @@ typedef enum {
     WMX_SCR_SPLASH = 0,
     WMX_SCR_PARAMS,      /* Default when stopped (or EDIT held): 5 Color Tabs x 4 Neon Knobs */
     WMX_SCR_PLAY,        /* Active playback: 16-LED Ring + Reactive ACID BLOB + 6 TB-303 Top HUD + Scope */
+    WMX_SCR_KEYB,
     WMX_SCR_SLOTS,       /* SAVE hold: 32 Cassette Slots (A1..D8), SAVE/LOAD toggle, OCT+ confirm / OCT- cancel */
     WMX_SCR_HELP,        /* EDIT tap: FM-1 Visual Map + 3 interactive explanation pages */
     WMX_SCR_SCREENSAVER, /* 30s idle stopped: Floating Blob over Synthwave Acid Grid */
@@ -105,7 +106,8 @@ typedef enum {
     WMX_FXANIM_NOTES,    /* GLO hold: raining acid notes */
     WMX_FXANIM_ALTER_M,  /* FX..LFO: pulsing melody strength bar */
     WMX_FXANIM_ALTER_R,  /* HOME..SEQ: pulsing rhythm strength bar */
-    WMX_FXANIM_TAPESAVE  /* Cassette save confirmation */
+    WMX_FXANIM_TAPESAVE,
+    WMX_FXANIM_INSPIRE  /* Cassette save confirmation */
 } wmx_fxanim_t;
 
 typedef struct {
@@ -117,7 +119,8 @@ typedef struct {
     uint8_t      slot_cursor;    /* 0..31 */
     bool         slot_mode_load; /* false=SAVE, true=LOAD */
     bool         slot_confirm_overwrite;
-    uint8_t      help_page;      /* 0..2 */
+    uint8_t      help_page;
+    uint16_t     user_overwrite_ms;      /* 0..2 */
 
     /* Button hold tracking */
     bool         btn_down[WMX_BTN_COUNT];
